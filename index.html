@@ -394,7 +394,13 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
 
     <!-- Resúmenes -->
     <div class="tab-cuerpo" id="tResumen">
-      <h3>Resumen del mes</h3>
+      <div class="cli-top" style="align-items:center;flex-wrap:wrap">
+        <h3>Resumen de ventas</h3>
+        <select id="resMes" aria-label="Elegir mes para consultar" onchange="cambiarMesResumen()" style="max-width:260px">
+          <option value="actual">Mes actual</option>
+          <option value="todos">Todos los meses</option>
+        </select>
+      </div>
       <p class="ayuda" id="resFecha"></p>
       <div class="res-grid">
         <div class="kpi-big">
@@ -472,7 +478,7 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
         <button class="btn-accion" onclick="cambiarPrecios()">Guardar precios</button>
       </div>
 
-      <div class="tabla-wrap"><table id="tablaInventario"><thead><tr><th>Producto</th><th>Stock</th><th>Costo</th><th>Tienda online</th><th>Mayorista</th><th>Especial</th></tr></thead><tbody></tbody></table></div>
+      <div class="tabla-wrap"><table id="tablaInventario"><thead><tr><th>Producto</th><th>Stock</th><th>Costo</th><th>Tienda online</th><th>Mayorista</th><th>Especial</th><th>Acciones</th></tr></thead><tbody></tbody></table></div>
     </div>
 
     <!-- Clientes -->
@@ -602,6 +608,24 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
   </div>
 </div>
 
+<div class="modal" id="productoModal" role="dialog" aria-modal="true" aria-labelledby="productoModalTitulo">
+  <div class="caja caja-ancha">
+    <h3 id="productoModalTitulo">Modificar producto</h3>
+    <p class="nota">Los cambios se guardan en Supabase y se reflejan en el catálogo de todos.</p>
+    <input type="hidden" id="eProductoId">
+    <label for="eNombre">Nombre</label><input id="eNombre" type="text">
+    <label for="eCosto">Costo ($)</label><input id="eCosto" type="number" min="0">
+    <label for="ePrecioNormal">Precio tienda online ($)</label><input id="ePrecioNormal" type="number" min="0">
+    <label for="ePrecioMayorista">Precio mayorista ($)</label><input id="ePrecioMayorista" type="number" min="0">
+    <label for="ePrecioEspecial">Precio especial ($)</label><input id="ePrecioEspecial" type="number" min="0">
+    <label for="eStock">Stock</label><input id="eStock" type="number" min="0">
+    <div style="display:flex;gap:10px;margin-top:14px">
+      <button class="btn-accion" style="flex:1" onclick="guardarEdicionProducto()">Guardar cambios</button>
+      <button class="btn-sec" onclick="cerrarProductoModal()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
 <!-- ===== REMITO ===== -->
 <div class="modal" id="remitoModal">
   <div class="caja remito-caja">
@@ -618,7 +642,7 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
 // ===== CONFIGURACIÓN (lo único que cambiás para cada distribuidor) =====
 const NOMBRE_NEGOCIO = 'Mi Distribuidora';
 // true = DEMO con datos de ejemplo (no usa Supabase). false = versión real conectada a tu Supabase.
-let MODO_DEMO = true;
+let MODO_DEMO = false;
 let falloConexion = false;
 const supabaseUrl = 'https://keimmlszgznrsztdapik.supabase.co';
 const supabaseKey = 'sb_publishable_oogq08tzxSx9BWgwvvWZVg_hflO9pwK';
@@ -684,6 +708,7 @@ function crearSupabaseDemo() {
       guardar(); return { data: filas, error: null };
     }
     if (q.op === 'update') { tabla.filter(coincide).forEach(r => Object.assign(r, q.datos)); guardar(); return { data: null, error: null }; }
+    if (q.op === 'delete') { for (let i = tabla.length - 1; i >= 0; i--) if (coincide(tabla[i])) tabla.splice(i, 1); guardar(); return { data: null, error: null }; }
     let filas = tabla.filter(coincide).map(r => ({ ...r }));
     if (q.tabla === 'catalogo_publico') filas = filas.map(r => ({ id:r.id, nombre:r.nombre, precioNormal:r.precioNormal, unidades_max:Math.min(r.stock, 10) }));
     if (q.orden) { const [c, d] = q.orden; filas.sort((a, b) => (a[c] > b[c] ? 1 : a[c] < b[c] ? -1 : 0) * d); }
@@ -696,6 +721,7 @@ function crearSupabaseDemo() {
       select() { return b; },
       insert(d) { q.op = 'insert'; q.datos = d; return b; },
       update(d) { q.op = 'update'; q.datos = d; return b; },
+      delete() { q.op = 'delete'; return b; },
       eq(c, v) { q.filtros.push([c, v]); return b; },
       order(c, o) { q.orden = [c, o && o.ascending === false ? -1 : 1]; return b; },
       limit(n) { q.lim = n; return b; },
@@ -764,8 +790,10 @@ if (MODO_DEMO) {
   try {
     const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm');
     supabase = createClient(supabaseUrl, supabaseKey);
-  } catch (e) {   // sin conexión con el servicio: la página sigue funcionando en modo demo
-    falloConexion = true; MODO_DEMO = true; supabase = crearSupabaseDemo();
+  } catch (e) {
+    falloConexion = true;
+    alert('No se pudo cargar Supabase. Revisá tu conexión e intentá nuevamente.');
+    throw e;
   }
 }
 
@@ -791,11 +819,12 @@ const EJEMPLOS = [
 async function cargarCatalogo() {
   // Solo se piden columnas públicas: el costo nunca se descarga acá.
   const { data, error } = await supabase.from('catalogo_publico').select('id,nombre,precioNormal,unidades_max').order('nombre');
-  if (error || !data || data.length === 0) {
-    catalogo = EJEMPLOS;
+  if (error) {
+    catalogo = [];
+    $('avisoDemo').textContent = 'No se pudo cargar el catálogo desde Supabase. Revisá los permisos de lectura de catalogo_publico.';
     $('avisoDemo').style.display = 'block';
   } else {
-    catalogo = data.map(p => ({ ...p, stock: p.unidades_max }));
+    catalogo = (data || []).map(p => ({ ...p, stock: p.unidades_max }));
     $('avisoDemo').style.display = 'none';
   }
   pintarCatalogo();
@@ -919,6 +948,49 @@ window.guardarProducto = async function() {
   ['pNombre','pCosto','pPrecioNormal','pPrecioMayorista','pPrecioEspecial','pStockInicial'].forEach(id => $(id).value = '');
   cargarDatosAdmin();
 }
+
+window.editarProducto = function(id) {
+  const p = inventario.find(x => String(x.id) === String(id));
+  if (!p) return alert('No se encontró el producto.');
+  $('eProductoId').value = p.id;
+  $('eNombre').value = p.nombre ?? '';
+  $('eCosto').value = p.costo ?? 0;
+  $('ePrecioNormal').value = p.precioNormal ?? 0;
+  $('ePrecioMayorista').value = p.precioMayorista ?? 0;
+  $('ePrecioEspecial').value = p.precioEspecial ?? 0;
+  $('eStock').value = p.stock ?? 0;
+  $('productoModal').style.display = 'flex';
+};
+window.cerrarProductoModal = () => { $('productoModal').style.display = 'none'; };
+window.guardarEdicionProducto = async function() {
+  if (!esAdmin) return alert('No tenés permisos de administrador.');
+  const id = $('eProductoId').value;
+  const nombre = $('eNombre').value.trim();
+  if (!nombre) return alert('El nombre no puede quedar vacío.');
+  const datos = {
+    nombre,
+    costo: Math.max(0, Number($('eCosto').value) || 0),
+    precioNormal: Math.max(0, Number($('ePrecioNormal').value) || 0),
+    precioMayorista: Math.max(0, Number($('ePrecioMayorista').value) || 0),
+    precioEspecial: Math.max(0, Number($('ePrecioEspecial').value) || 0),
+    stock: Math.max(0, Math.floor(Number($('eStock').value) || 0))
+  };
+  const { error } = await supabase.from('productos').update(datos).eq('id', id);
+  if (error) return alert('No se pudo modificar el producto: ' + error.message);
+  cerrarProductoModal();
+  await cargarDatosAdmin();
+  alert('Producto actualizado. Los cambios ya están guardados en Supabase.');
+};
+window.eliminarProducto = async function(id) {
+  if (!esAdmin) return alert('No tenés permisos de administrador.');
+  const p = inventario.find(x => String(x.id) === String(id));
+  if (!p) return;
+  if (!confirm('¿Eliminar "' + p.nombre + '"? Esta acción no se puede deshacer.')) return;
+  const { error } = await supabase.from('productos').delete().eq('id', id);
+  if (error) return alert('No se pudo eliminar. Si el producto aparece en pedidos o tiene relaciones históricas, la base puede impedir borrarlo. Detalle: ' + error.message);
+  await cargarDatosAdmin();
+  alert('Producto eliminado del catálogo.');
+};
 
 window.cambiarPrecios = async function() {
   const id = $('precioProducto').value;
@@ -1092,8 +1164,8 @@ function formatoFecha(f) {
 
 function renderTablas() {
   $('tablaInventario').querySelector('tbody').innerHTML = inventario.map(p =>
-    `<tr><td>${esc(p.nombre)}</td><td><b>${p.stock}</b></td><td>${dinero(p.costo)}</td><td>${dinero(p.precioNormal)}</td><td>${p.precioMayorista ? dinero(p.precioMayorista) : '-'}</td><td>${p.precioEspecial ? dinero(p.precioEspecial) : '-'}</td></tr>`).join('')
-    || '<tr><td colspan="6">Todavía no cargaste productos.</td></tr>';
+    `<tr><td>${esc(p.nombre)}</td><td><b>${p.stock}</b></td><td>${dinero(p.costo)}</td><td>${dinero(p.precioNormal)}</td><td>${p.precioMayorista ? dinero(p.precioMayorista) : '-'}</td><td>${p.precioEspecial ? dinero(p.precioEspecial) : '-'}</td><td><button class="link" onclick="editarProducto('${esc(p.id)}')">Modificar</button> · <button class="link baja" onclick="eliminarProducto('${esc(p.id)}')">Eliminar</button></td></tr>`).join('')
+    || '<tr><td colspan="7">Todavía no cargaste productos.</td></tr>';
 
   renderClientes();
 
@@ -1121,23 +1193,48 @@ function donut(el, datos, vacio) {
   const arcos = items.map(([n, v], i) => { const len = v / total * C; const t = `<circle r="${R}" cx="70" cy="70" fill="none" stroke="${color(i)}" stroke-width="22" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-acum}" transform="rotate(-90 70 70)"/>`; acum += len; return t; }).join('');
   el.innerHTML = `<svg viewBox="0 0 140 140" class="donut" role="img" aria-label="Gráfico de ventas">${arcos}<text x="70" y="66" text-anchor="middle" class="d-t">Total</text><text x="70" y="82" text-anchor="middle" class="d-s">${compacto(total)}</text></svg><ul class="leyenda">${items.map(([n, v], i) => `<li><i style="background:${color(i)}"></i><span><b>${esc(n)}</b><small>${compacto(v)}</small></span><em>${Math.round(v / total * 100)}%</em></li>`).join('')}</ul>`;
 }
+function actualizarOpcionesMes() {
+  const sel = $('resMes');
+  if (!sel) return;
+  const actual = new Date();
+  const mesActual = actual.getUTCFullYear() + '-' + String(actual.getUTCMonth() + 1).padStart(2, '0');
+  const seleccionado = sel.value || 'actual';
+  const meses = [...new Set(ventas.map(v => (v.fecha || '').slice(0, 7)).filter(x => /^\d{4}-\d{2}$/.test(x)))].sort().reverse();
+  sel.innerHTML = '<option value="actual">Mes actual</option><option value="todos">Todos los meses</option>' +
+    meses.map(m => {
+      const [y, mm] = m.split('-').map(Number);
+      const nombre = new Date(Date.UTC(y, mm - 1, 1)).toLocaleDateString('es-AR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+      return `<option value="${m}">${nombre.charAt(0).toUpperCase() + nombre.slice(1)}</option>`;
+    }).join('');
+  sel.value = seleccionado === 'actual' || seleccionado === 'todos' || meses.includes(seleccionado) ? seleccionado : (meses.includes(mesActual) ? mesActual : 'actual');
+}
+window.cambiarMesResumen = function() { calcularFinanzasMes(); };
+
 function calcularFinanzasMes() {
+  actualizarOpcionesMes();
   const hoy = new Date(), y = hoy.getUTCFullYear(), m = hoy.getUTCMonth(), dia = hoy.getUTCDate();
   const fmt = (a, b) => a + '-' + String(b + 1).padStart(2, '0');
-  const mes = fmt(y, m), mesAnt = m === 0 ? fmt(y - 1, 11) : fmt(y, m - 1);
-  const diasMes = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  const nombre = (a, b) => new Date(Date.UTC(a, b, 1)).toLocaleDateString('es-AR', { month: 'long', timeZone: 'UTC' });
-  const nomMes = nombre(y, m), nomAnt = nombre(m === 0 ? y - 1 : y, m === 0 ? 11 : m - 1);
-  const delMes = ventas.filter(v => (v.fecha || '').startsWith(mes)), delAnt = ventas.filter(v => (v.fecha || '').startsWith(mesAnt));
+  const mesActual = fmt(y, m);
+  const elegido = $('resMes') ? $('resMes').value : 'actual';
+  const todos = elegido === 'todos';
+  const mes = elegido === 'actual' ? mesActual : elegido;
+  const [sy, sm] = mes.split('-').map(Number);
+  const mesAnt = sm === 1 ? fmt(sy - 1, 11) : fmt(sy, sm - 2);
+  const diasMes = new Date(Date.UTC(sy, sm, 0)).getUTCDate();
+  const nombre = (a, b) => new Date(Date.UTC(a, b, 1)).toLocaleDateString('es-AR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const nomMes = nombre(sy, sm - 1), [ay, am] = mesAnt.split('-').map(Number), nomAnt = nombre(ay, am - 1);
+  const delMes = todos ? ventas : ventas.filter(v => (v.fecha || '').startsWith(mes));
+  const delAnt = todos ? [] : ventas.filter(v => (v.fecha || '').startsWith(mesAnt));
   const suma = (arr, k) => arr.reduce((a, v) => a + numero(v[k]), 0);
   const totalVentas = suma(delMes, 'totalVenta'), totalCostos = suma(delMes, 'totalCosto'), ganancia = totalVentas - totalCostos;
   const totalAnt = suma(delAnt, 'totalVenta');
   const hastaHoyAnt = suma(delAnt.filter(v => Number((v.fecha || '').slice(8, 10)) <= dia), 'totalVenta');
-  // una orden = las ventas de un mismo cliente en un mismo día
   const ordenes = new Set(delMes.map(v => v.fecha + '|' + v.cliente)).size;
   const clientesN = new Set(delMes.map(v => v.cliente).filter(c => c && c !== 'General')).size;
   const unidades = delMes.reduce((a, v) => a + numero(v.cantidad), 0);
-  $('resFecha').textContent = `Día ${dia} de ${diasMes} · actualizado ${hoy.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`;
+  $('resFecha').textContent = todos
+    ? `Historial completo · ${ventas.length} ventas registradas`
+    : `${nomMes.charAt(0).toUpperCase() + nomMes.slice(1)} · ${elegido === mesActual ? `Día ${dia} de ${diasMes}` : 'Consulta histórica'} · actualizado ${hoy.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`;
   $('resVentas').textContent = dinero(totalVentas);
   $('resOrdenes').textContent = ordenes;
   $('resUnidades').textContent = unidades.toLocaleString('es-AR');
@@ -1147,26 +1244,43 @@ function calcularFinanzasMes() {
   $('resGanancia').textContent = dinero(ganancia);
   $('resRentabilidad').textContent = (totalCostos > 0 ? ganancia / totalCostos * 100 : 0).toFixed(1) + '%';
   const barra = $('resBarra'), marca = $('resMarca'), est = $('resEstado');
-  if (totalAnt <= 0) {
+  if (todos || totalAnt <= 0) {
     barra.style.width = '0'; marca.style.display = 'none'; est.style.display = 'none';
-    $('resRitmo').style.display = 'none'; $('resPct').textContent = 'Todavía no hay un mes anterior para comparar.'; $('resProy').textContent = ''; $('resVar').textContent = '';
+    $('resRitmo').style.display = 'none';
+    $('resPct').textContent = todos ? 'Se incluyen todos los meses disponibles.' : 'No hay ventas del mes anterior para comparar.';
+    $('resProy').textContent = ''; $('resVar').textContent = '';
   } else {
-    const pct = totalVentas / totalAnt * 100, proy = totalVentas / dia * diasMes, pp = proy / totalAnt * 100;
-    barra.style.width = Math.min(100, pct) + '%'; marca.style.display = 'block'; marca.style.left = Math.min(100, dia / diasMes * 100) + '%';
-    $('resRitmo').style.display = ''; $('resPct').textContent = Math.round(pct) + '% de lo vendido en ' + nomAnt;
-    $('resProy').innerHTML = `Al ritmo actual, ${nomMes} cierra en <b>${compacto(proy)}</b>: ${Math.round(pp)}% de lo vendido en ${nomAnt}.`;
-    est.style.display = ''; est.textContent = pp >= 100 ? 'Vas bien' : 'Vas por debajo'; est.className = 'pill-estado' + (pp >= 100 ? '' : ' baj');
-    if (hastaHoyAnt > 0) { const v = (totalVentas / hastaHoyAnt - 1) * 100; $('resVar').innerHTML = `<span class="${v >= 0 ? 'sube' : 'baja'}">${v >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(v))}%</span> vs. el mismo día de ${nomAnt}`; }
-    else $('resVar').textContent = '';
+    const pct = totalVentas / totalAnt * 100;
+    const diaComparacion = elegido === mesActual ? dia : diasMes;
+    const proy = elegido === mesActual ? totalVentas / Math.max(1, dia) * diasMes : totalVentas;
+    const pp = elegido === mesActual ? proy / totalAnt * 100 : pct;
+    barra.style.width = Math.min(100, pct) + '%';
+    marca.style.display = elegido === mesActual ? 'block' : 'none';
+    if (elegido === mesActual) marca.style.left = Math.min(100, dia / diasMes * 100) + '%';
+    $('resRitmo').style.display = elegido === mesActual ? '' : 'none';
+    $('resPct').textContent = Math.round(pct) + '% de lo vendido en ' + nomAnt;
+    $('resProy').innerHTML = elegido === mesActual
+      ? `Al ritmo actual, ${nomMes} cierra en <b>${compacto(proy)}</b>: ${Math.round(pp)}% de lo vendido en ${nomAnt}.`
+      : `Comparación con ${nomAnt}: ${Math.round(pct)}% de las ventas.`;
+    est.style.display = '';
+    est.textContent = pp >= 100 ? 'Vas bien' : 'Vas por debajo';
+    est.className = 'pill-estado' + (pp >= 100 ? '' : ' baj');
+    if (hastaHoyAnt > 0 && elegido === mesActual) {
+      const v = (totalVentas / hastaHoyAnt - 1) * 100;
+      $('resVar').innerHTML = `<span class="${v >= 0 ? 'sube' : 'baja'}">${v >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(v))}%</span> vs. el mismo día de ${nomAnt}`;
+    } else $('resVar').textContent = '';
   }
   const agrupar = k => { const o = {}; delMes.forEach(v => { o[v[k]] = (o[v[k]] || 0) + numero(v.totalVenta); }); return Object.entries(o); };
-  donut($('donutProductos'), agrupar('producto'), 'Sin ventas este mes todavía.');
-  donut($('donutClientes'), agrupar('cliente'), 'Sin ventas este mes todavía.');
-  renderVentasLista();
+  donut($('donutProductos'), agrupar('producto'), 'Sin ventas en el período seleccionado.');
+  donut($('donutClientes'), agrupar('cliente'), 'Sin ventas en el período seleccionado.');
+  renderVentasLista(delMes);
 }
-function renderVentasLista() {
+function renderVentasLista(base = null) {
   const q = ($('resBuscar').value || '').trim().toLowerCase();
-  const lista = ventas.filter(v => !q || (v.cliente + ' ' + v.producto).toLowerCase().includes(q));
+  const elegido = $('resMes') ? $('resMes').value : 'actual';
+  const mes = elegido === 'actual' ? new Date().toISOString().slice(0, 7) : elegido;
+  const fuente = base || (elegido === 'todos' ? ventas : ventas.filter(v => (v.fecha || '').startsWith(mes)));
+  const lista = fuente.filter(v => !q || (v.cliente + ' ' + v.producto).toLowerCase().includes(q));
   $('resVentasN').textContent = lista.length + (lista.length === 1 ? ' venta' : ' ventas') + (q ? ' encontradas' : ' registradas');
   $('tablaVentasRes').querySelector('tbody').innerHTML = lista.map(v => { const g = numero(v.totalVenta) - numero(v.totalCosto); return `<tr><td>${formatoFecha(v.fecha)}</td><td>${esc(v.cliente)}</td><td>${esc(v.producto)}</td><td>${v.cantidad}</td><td>${dinero(v.cantidad ? numero(v.totalVenta) / v.cantidad : 0)}</td><td>${dinero(v.totalVenta)}</td><td class="${g < 0 ? 'baja' : ''}">${dinero(g)}</td></tr>`; }).join('') || '<tr><td colspan="7">No hay ventas para mostrar.</td></tr>';
 }
@@ -1419,6 +1533,20 @@ iniciar3D();
 
 /* ---------- INICIO ---------- */
 supabase.auth.onAuthStateChange(() => { verificarSesion(); });
+// Sincronización en vivo: cualquier cambio de productos guardado en Supabase
+// se refleja en el catálogo de todos los navegadores conectados.
+if (!MODO_DEMO) {
+  const sincronizarCambios = async payload => {
+    if (payload.table === 'productos') await cargarCatalogo();
+    if (esAdmin) await cargarDatosAdmin();
+  };
+  supabase.channel('datos-compartidos')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'productos' }, sincronizarCambios)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'clientes' }, sincronizarCambios)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'ventas' }, sincronizarCambios)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'pedidos' }, sincronizarCambios)
+    .subscribe();
+}
 mostrarRetornoPago();
 cargarCatalogo();
 verificarSesion();
