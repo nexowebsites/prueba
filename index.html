@@ -33,6 +33,8 @@ header{position:sticky;top:0;z-index:100;background:var(--verde);color:#fff}
 .acceso{display:flex;gap:8px;align-items:center}
 .btn-login{background:#fff;color:var(--verde);border:none;font-weight:700;font-size:14px;padding:9px 16px;border-radius:6px;cursor:pointer}
 .btn-login:hover{background:var(--verde-claro)}
+.btn-admin-demo{background:var(--ambar);color:#2b2100;border:none;font-weight:700;font-size:14px;padding:9px 12px;border-radius:6px;cursor:pointer}
+.btn-admin-demo:hover{filter:brightness(1.04)}
 .btn-panel{background:var(--ambar);color:#2b2100;border:none;font-weight:700;font-size:14px;padding:9px 16px;border-radius:6px;cursor:pointer;display:none;text-decoration:none}
 @media(max-width:760px){.menu{display:none}}
 
@@ -269,7 +271,7 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
 @media (prefers-reduced-motion:reduce){.rev{opacity:1;transform:none;transition:none}}
 @media(max-width:760px){
   .barra{padding:10px 14px;gap:8px}.marca{font-size:17px}
-  .btn-login,.btn-cart,.btn-panel{padding:7px 10px;font-size:13px}
+  .btn-login,.btn-cart,.btn-panel,.btn-admin-demo{padding:7px 9px;font-size:12px}
   .hero{padding:56px 18px 68px}.seccion{padding:60px 16px 4px}
   .grilla{grid-template-columns:repeat(2,1fr);gap:12px}
   .prod{padding:14px}.prod h3{font-size:15px}.precio{font-size:21px}
@@ -302,6 +304,7 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
     <div class="acceso">
       <button class="btn-cart" id="btnCarrito" onclick="abrirCarrito()">Carrito (<span id="cantCarrito">0</span>)</button>
       <a class="btn-panel" id="btnPanel" href="#panelAdmin" onclick="mostrarVista('panel')">Ir al panel</a>
+      <button class="btn-admin-demo" id="btnDemoAdmin" onclick="entrarAdminDemo()">Entrar como administrador</button>
       <button class="btn-login" id="btnAuth" onclick="manejarAuth()">Iniciar sesión</button>
     </div>
   </div>
@@ -388,7 +391,7 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
   </div>
 </section>
 
-<!-- ===== PANEL DE ADMINISTRACIÓN (oculto hasta iniciar sesión) ===== -->
+<!-- ===== PANEL DE ADMINISTRACIÓN (se abre con acceso demo o sesión autorizada) ===== -->
 <section id="panelAdmin">
   <div class="panel-caja">
 
@@ -805,6 +808,8 @@ const dinero = n => '$' + (Math.round((Number(n) || 0) * 100) / 100).toLocaleStr
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 let sesionActiva = false, esAdmin = false, usuarioId = null, pedidos = [];
+// Acceso abierto solo para este prototipo: se mantiene aparte del inicio de sesión real.
+let accesoAdminDemo = sessionStorage.getItem('accesoAdminDemo') === '1';
 let catalogo = [];
 let inventario = [], clientes = [], ventas = [];
 
@@ -884,8 +889,8 @@ async function verificarSesion() {
   }
   sesionActiva = !!session;
   usuarioId = session ? session.user.id : null;
-  esAdmin = false;
-  if (sesionActiva) {
+  esAdmin = accesoAdminDemo;
+  if (sesionActiva && !esAdmin) {
     const { data: adm, error: eAdm } = await supabase.rpc('es_admin');
     esAdmin = adm === true;
     if (eAdm) aviso('#fde8e6', 'No se pudo verificar el acceso de administrador. Ejecutá schema.sql en el SQL Editor de Supabase.');
@@ -894,7 +899,7 @@ async function verificarSesion() {
   $('btnPanel').style.display = esAdmin ? 'inline-block' : 'none';
   $('panelAdmin').style.display = esAdmin ? 'block' : 'none';
   aplicarVista();
-  if (esAdmin) cargarDatosAdmin();
+  if (esAdmin) await cargarDatosAdmin();
   else { inventario = []; clientes = []; ventas = []; pedidos = []; }
 }
 
@@ -1440,6 +1445,14 @@ window.pagoDemoOk = function() {
   $('mailDemoCuerpo').innerHTML = `<p style="margin:0 0 8px;color:var(--gris)"><b>Para:</b> ${esc(ped.email)}<br><b>Asunto:</b> Confirmación de tu compra - ${esc(NOMBRE_NEGOCIO)}</p><hr style="border:0;border-top:1px solid var(--borde)"><p style="font-weight:700;font-size:17px">¡Gracias por tu compra, ${esc(ped.nombre)}!</p><p>Recibimos tu pago. Pedido Nº <b>${esc(ped.id.slice(0, 8).toUpperCase())}</b>.</p>${filas}<p><b>Total: ${dinero(ped.total)}</b></p><p>Entrega / retiro: ${esc(ped.direccion)}</p>`;
   $('mailDemoModal').style.display = 'flex';
 }
+window.entrarAdminDemo = async function() {
+  accesoAdminDemo = true;
+  sessionStorage.setItem('accesoAdminDemo', '1');
+  await verificarSesion();
+  mostrarVista('panel');
+  $('panelAdmin').scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+
 window.demoAdmin = async function() {
   await supabase.auth.signInWithPassword({ email: 'admin@demo.com', password: 'demo1234' });
   await verificarSesion();
