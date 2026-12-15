@@ -612,6 +612,23 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
   </div>
 </div>
 
+<div class="modal" id="editarClienteModal" role="dialog" aria-modal="true">
+  <div class="caja caja-ancha">
+    <h3>Modificar cliente</h3>
+    <p class="nota">Podés actualizar los datos del remito, los productos habituales y el descuento fijo de cada producto.</p>
+    <input type="hidden" id="eClienteId">
+    <label for="eClienteNombre">Razón social / Nombre</label><input id="eClienteNombre" type="text">
+    <label for="eClienteDireccion">Dirección</label><input id="eClienteDireccion" type="text">
+    <label for="eClienteLocalidad">Localidad</label><input id="eClienteLocalidad" type="text">
+    <label for="eClienteCuit">CUIT</label><input id="eClienteCuit" type="text">
+    <label for="eClienteProductos">Productos habituales (podés elegir varios)</label>
+    <select id="eClienteProductos" multiple size="7" style="min-height:145px" onchange="renderDescuentosEdicionCliente()"></select>
+    <p class="nota">Para elegir varios, mantené presionada la tecla Ctrl mientras hacés clic.</p>
+    <div id="eClienteDescuentos"></div>
+    <div style="display:flex;gap:10px;margin-top:14px"><button class="btn-accion" style="flex:1" onclick="guardarEdicionCliente()">Guardar cambios</button><button class="btn-sec" onclick="cerrarEdicionCliente()">Cancelar</button></div>
+  </div>
+</div>
+
 <div class="modal" id="productoModal" role="dialog" aria-modal="true" aria-labelledby="productoModalTitulo">
   <div class="caja caja-ancha">
     <h3 id="productoModalTitulo">Modificar producto</h3>
@@ -1146,6 +1163,50 @@ window.cerrarRemito = () => { $('remitoModal').style.display = 'none'; }
 let abiertoCli = '';
 window.abrirClienteModal = () => { $('clienteModal').style.display = 'flex'; $('cNombre').focus(); };
 window.cerrarClienteModal = () => { $('clienteModal').style.display = 'none'; };
+window.descuentosEdicionCliente = {};
+window.editarCliente = function(id) {
+  const c = clientes.find(x => String(x.id) === String(id));
+  if (!c) return;
+  $('eClienteId').value = c.id;
+  $('eClienteNombre').value = c.nombre || '';
+  $('eClienteDireccion').value = c.direccion || '';
+  $('eClienteLocalidad').value = c.localidad || '';
+  $('eClienteCuit').value = c.cuit || '';
+  const ids = Array.isArray(c.productosHabituales) ? c.productosHabituales.map(String) : (c.productoId != null ? [String(c.productoId)] : []);
+  $('eClienteProductos').innerHTML = inventario.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
+  Array.from($('eClienteProductos').options).forEach(o => { o.selected = ids.includes(String(o.value)); });
+  window.descuentosEdicionCliente = { ...descuentosCliente(c) };
+  renderDescuentosEdicionCliente();
+  $('editarClienteModal').style.display = 'flex';
+  $('eClienteNombre').focus();
+};
+window.cerrarEdicionCliente = () => { $('editarClienteModal').style.display = 'none'; };
+window.renderDescuentosEdicionCliente = function() {
+  const ids = Array.from($('eClienteProductos').selectedOptions).map(o => String(o.value));
+  const seleccionados = inventario.filter(p => ids.includes(String(p.id)));
+  $('eClienteDescuentos').innerHTML = seleccionados.length ? `<div style="margin:12px 0"><b>Descuento fijo por producto</b>${seleccionados.map(p => `<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0"><span>${esc(p.nombre)}</span><span style="display:flex;align-items:center;gap:5px"><input type="number" min="0" max="100" step="0.1" value="${Number(window.descuentosEdicionCliente[String(p.id)]) || ''}" placeholder="0" data-desc-producto="${esc(p.id)}" oninput="window.descuentosEdicionCliente['${esc(p.id)}']=this.value" style="width:90px">%</span></label>`).join('')}</div>` : '<p class="nota">Elegí uno o más productos para asignarles descuentos.</p>';
+};
+window.guardarEdicionCliente = async function() {
+  const id = $('eClienteId').value;
+  const nombre = $('eClienteNombre').value.trim();
+  if (!nombre) return alert('Ingresá el nombre del cliente.');
+  const productosHabituales = Array.from($('eClienteProductos').selectedOptions).map(o => String(o.value));
+  const descuentos = {};
+  for (const el of $('eClienteDescuentos').querySelectorAll('[data-desc-producto]')) {
+    const pid = el.dataset.descProducto;
+    const valor = el.value === '' ? 0 : Number(el.value);
+    if (!Number.isFinite(valor) || valor < 0 || valor > 100) return alert('Cada descuento debe estar entre 0 y 100%.');
+    if (valor > 0) descuentos[pid] = valor;
+  }
+  const datos = { nombre, direccion: $('eClienteDireccion').value.trim(), localidad: $('eClienteLocalidad').value.trim(), cuit: $('eClienteCuit').value.trim(), productosHabituales, productoId: productosHabituales[0] || null, descuentosHabituales: descuentos };
+  const { error } = await supabase.from('clientes').update(datos).eq('id', id);
+  if (error) return alert('No se pudo modificar el cliente: ' + error.message);
+  cerrarEdicionCliente();
+  abiertoCli = String(id);
+  await cargarDatosAdmin();
+  renderClientes();
+  alert('Cliente actualizado correctamente. Los cambios se usarán en las próximas ventas y remitos.');
+};
 window.abrirCliente = function(id) { abiertoCli = abiertoCli === String(id) ? '' : String(id); renderClientes(); };
 window.ordenParaCliente = function(id) { $('vCliente').value = id; renderVenta(); irPestana('tVentas'); };
 function renderClientes() {
@@ -1162,7 +1223,7 @@ function renderClientes() {
     const nombresHab = habituales.map(p => esc(p.nombre)).join(', ');
     const descs = descuentosCliente(c);
     const editorDescuentos = habituales.length ? `<div style="margin:12px 0"><b>Descuentos fijos por producto</b>${habituales.map(p => `<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0"><span>${esc(p.nombre)}</span><span style="display:flex;align-items:center;gap:5px"><input type="number" min="0" max="100" step="0.1" value="${Number(descs[String(p.id)]) || ''}" placeholder="0" id="descCli-${esc(c.id)}-${esc(p.id)}" style="width:85px">%</span></label>`).join('')}<button class="btn-sec" onclick="guardarDescuentosCliente('${esc(c.id)}')">Guardar descuentos</button></div>` : '<p class="nota">Asigná productos habituales para configurar descuentos.</p>';
-    return `<div class="cli${abiertoCli === String(c.id) ? ' abierto' : ''}"><button class="cli-h" onclick="abrirCliente('${esc(c.id)}')"><span class="cli-av">${esc(ini)}</span><span><b>${esc(c.nombre)}</b><small>${ultimo ? 'Último pedido: ' + formatoFecha(ultimo) : 'Sin pedidos registrados'}</small></span><span class="cli-ch">▾</span></button><div class="cli-d"><p><b>Productos habituales:</b> ${nombresHab || 'sin definir'}</p><p><b>Último pedido:</b> ${ultimo ? formatoFecha(ultimo) : 'todavía no tiene pedidos'}</p><p><b>Compra seguido:</b> ${top.length ? top.map(([n, q]) => esc(n) + ' (x' + q + ')').join(', ') : 'todavía no tiene compras registradas'}</p>${editorDescuentos}<button class="btn-accion" onclick="ordenParaCliente('${esc(c.id)}')">Nueva orden</button> <button class="btn-sec" onclick="eliminarCliente('${esc(c.id)}')">Eliminar cliente</button></div></div>`;
+    return `<div class="cli${abiertoCli === String(c.id) ? ' abierto' : ''}"><button class="cli-h" onclick="abrirCliente('${esc(c.id)}')"><span class="cli-av">${esc(ini)}</span><span><b>${esc(c.nombre)}</b><small>${ultimo ? 'Último pedido: ' + formatoFecha(ultimo) : 'Sin pedidos registrados'}</small></span><span class="cli-ch">▾</span></button><div class="cli-d"><p><b>Productos habituales:</b> ${nombresHab || 'sin definir'}</p><p><b>Último pedido:</b> ${ultimo ? formatoFecha(ultimo) : 'todavía no tiene pedidos'}</p><p><b>Compra seguido:</b> ${top.length ? top.map(([n, q]) => esc(n) + ' (x' + q + ')').join(', ') : 'todavía no tiene compras registradas'}</p>${editorDescuentos}<button class="btn-accion" onclick="ordenParaCliente('${esc(c.id)}')">Nueva orden</button> <button class="btn-sec" onclick="editarCliente('${esc(c.id)}')">Modificar cliente</button> <button class="btn-sec" onclick="eliminarCliente('${esc(c.id)}')">Eliminar cliente</button></div></div>`;
   }).join('') || '<div class="vacio" style="grid-column:1/-1">Todavía no cargaste clientes. Tocá el + para agregar el primero.</div>';
 }
 window.guardarDescuentosCliente = async function(id) {
