@@ -415,7 +415,7 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
       </div>
       <div class="res-2">
         <div class="res-card"><h4>Ventas por producto</h4><div class="donut-wrap" id="donutProductos"></div></div>
-        <div class="res-card"><h4>Ventas por cliente</h4><div class="donut-wrap" id="donutClientes"></div></div>
+        <div class="res-card"><h4>Ventas por cliente</h4><div class="donut-wrap" id="donutClientes"></div><div style="margin-top:16px;border-top:1px solid var(--borde);padding-top:14px"><label for="resClienteElegido">Consultar un cliente</label><select id="resClienteElegido" onchange="renderResumenCliente()" style="width:100%;max-width:100%"><option value="">Elegí un cliente</option></select><div class="kpis" style="margin-top:12px"><div class="kpi"><span>Compras</span><strong id="resCliVentas">$0</strong></div><div class="kpi"><span>Costos</span><strong id="resCliCostos">$0</strong></div><div class="kpi"><span>Ganancia</span><strong id="resCliGanancia">$0</strong></div><div class="kpi"><span>Rentabilidad</span><strong id="resCliRentabilidad">0%</strong></div></div><h4 style="margin-top:14px">Compras por producto del cliente</h4><div class="donut-wrap" id="donutClienteDetalle"></div></div></div>
       </div>
       <div class="tarjetas" style="margin-top:16px">
         <div class="tarjeta"><span>Costos del mes</span><strong id="resCompras">$0</strong></div>
@@ -595,11 +595,10 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
 <div class="modal" id="clienteModal" role="dialog" aria-modal="true">
   <div class="caja">
     <h3>Agregar un cliente</h3>
-    <p class="nota">Si le asignás un producto habitual y un precio especial, se completan solos al venderle.</p>
+    <p class="nota">Asigná los productos habituales. Después podrás guardar un descuento fijo para cada producto de este cliente.</p>
     <label for="cNombre">Nombre</label><input type="text" id="cNombre" placeholder="Ej. Miguel">
     <label for="cProductoFavorito">Productos habituales (podés elegir varios)</label><select id="cProductoFavorito" multiple size="6" style="min-height:130px"></select>
     <p class="nota">Para elegir varios, mantené presionada la tecla Ctrl mientras hacés clic.</p>
-    <label for="cPrecioEspecial">Precio especial para esos productos ($, opcional)</label><input type="number" id="cPrecioEspecial" min="0">
     <div style="display:flex;gap:10px"><button class="btn-accion" style="flex:1" onclick="guardarCliente()">Guardar cliente</button><button class="btn-sec" onclick="cerrarClienteModal()">Cancelar</button></div>
   </div>
 </div>
@@ -1018,11 +1017,10 @@ window.guardarCliente = async function() {
   const nombre = $('cNombre').value.trim();
   const productosHabituales = Array.from($('cProductoFavorito').selectedOptions).map(o => String(o.value));
   const productoId = productosHabituales[0] || null; // compatibilidad con registros anteriores
-  const precioEspecial = parseFloat($('cPrecioEspecial').value) || 0;
   if (!nombre) return alert('Ingresá el nombre del cliente.');
-  const { error } = await supabase.from('clientes').insert([{ nombre, productoId, productosHabituales, precioEspecial }]);
+  const { error } = await supabase.from('clientes').insert([{ nombre, productoId, productosHabituales, descuentosHabituales: {} }]);
   if (error) return alert('No se pudo guardar: ' + error.message);
-  ['cNombre','cPrecioEspecial'].forEach(id => $(id).value = '');
+  $('cNombre').value = '';
   cerrarClienteModal();
   cargarDatosAdmin();
 }
@@ -1042,24 +1040,28 @@ function actualizarSelects() {
 /* ---------- NUEVA VENTA: varios productos, lista de precios y descuentos ---------- */
 const orden = { lista: 'mayorista', cant: {}, desc: {} };
 const clienteVenta = () => clientes.find(c => String(c.id) === String($('vCliente').value));
+function descuentosCliente(c) {
+  const d = c?.descuentosHabituales;
+  return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
+}
 function precioLinea(p) {
   const cli = clienteVenta();
   const habituales = Array.isArray(cli?.productosHabituales) ? cli.productosHabituales.map(String) : (cli?.productoId != null ? [String(cli.productoId)] : []);
-  if (cli && habituales.includes(String(p.id)) && Number(cli.precioEspecial) > 0) return { pu: Number(cli.precioEspecial), tag: 'precio del cliente' };
   const pu = orden.lista === 'especial' ? (p.precioEspecial || p.precioNormal) : (p.precioMayorista || p.precioNormal);
-  return { pu: Number(pu) || 0, tag: '' };
+  const descuento = cli && habituales.includes(String(p.id)) ? Math.min(100, Math.max(0, Number(descuentosCliente(cli)[String(p.id)]) || 0)) : 0;
+  return { pu: Number(pu) || 0, tag: descuento ? `descuento habitual ${descuento}%` : '', descuento };
 }
 window.elegirLista = function(l) {
   orden.lista = l;
   document.querySelectorAll('#vLista button').forEach(b => b.classList.toggle('on', b.dataset.l === l));
   renderVenta();
 };
-window.cambiarClienteVenta = () => renderVenta();
+window.cambiarClienteVenta = () => { orden.desc = {}; renderVenta(); };
 function renderVenta() {
   const q = ($('vBuscar').value || '').trim().toLowerCase();
   const lista = inventario.filter(p => p.nombre.toLowerCase().includes(q));
   $('vProductos').innerHTML = lista.map(p => {
-    const { pu, tag } = precioLinea(p), id = esc(p.id), c = orden.cant[p.id] || '', d = orden.desc[p.id] || '';
+    const { pu, tag, descuento } = precioLinea(p), id = esc(p.id), c = orden.cant[p.id] || '', d = Object.prototype.hasOwnProperty.call(orden.desc, p.id) ? orden.desc[p.id] : (descuento || '');
     return `<div class="fila${c ? ' on' : ''}" id="f-${id}"><div class="fi"><b>${esc(p.nombre)}</b><small>Stock ${p.stock} · ${dinero(pu)}${tag ? ' · ' + tag : ''}</small></div><input type="number" inputmode="numeric" min="0" max="${p.stock}" placeholder="0" value="${c}" ${p.stock <= 0 ? 'disabled' : ''} oninput="cambiarQ('${id}', this)" aria-label="Unidades de ${esc(p.nombre)}"><div class="pct"><input type="number" inputmode="decimal" min="0" max="100" placeholder="0" value="${d}" oninput="cambiarD('${id}', this)" aria-label="Descuento de ${esc(p.nombre)}"></div><span class="sub" id="s-${id}"></span></div>`;
   }).join('') || '<div class="vacio" style="margin:14px">No hay productos que coincidan.</div>';
   actualizarTotales();
@@ -1156,9 +1158,30 @@ function renderClientes() {
     const ultimo = [ultimaVenta, ultimoPedido].filter(Boolean).sort().pop();
     const ini = c.nombre.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
     const nombresHab = habituales.map(p => esc(p.nombre)).join(', ');
-    return `<div class="cli${abiertoCli === String(c.id) ? ' abierto' : ''}"><button class="cli-h" onclick="abrirCliente('${esc(c.id)}')"><span class="cli-av">${esc(ini)}</span><span><b>${esc(c.nombre)}</b><small>${ultimo ? 'Último pedido: ' + formatoFecha(ultimo) : 'Sin pedidos registrados'}</small></span><span class="cli-ch">▾</span></button><div class="cli-d"><p><b>Productos habituales:</b> ${nombresHab || 'sin definir'}${c.precioEspecial ? ' · precio especial ' + dinero(c.precioEspecial) : ''}</p><p><b>Último pedido:</b> ${ultimo ? formatoFecha(ultimo) : 'todavía no tiene pedidos'}</p><p><b>Compra seguido:</b> ${top.length ? top.map(([n, q]) => esc(n) + ' (x' + q + ')').join(', ') : 'todavía no tiene compras registradas'}</p><button class="btn-accion" onclick="ordenParaCliente('${esc(c.id)}')">Nueva orden</button> <button class="btn-sec" onclick="eliminarCliente('${esc(c.id)}')">Eliminar cliente</button></div></div>`;
+    const descs = descuentosCliente(c);
+    const editorDescuentos = habituales.length ? `<div style="margin:12px 0"><b>Descuentos fijos por producto</b>${habituales.map(p => `<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0"><span>${esc(p.nombre)}</span><span style="display:flex;align-items:center;gap:5px"><input type="number" min="0" max="100" step="0.1" value="${Number(descs[String(p.id)]) || ''}" placeholder="0" id="descCli-${esc(c.id)}-${esc(p.id)}" style="width:85px">%</span></label>`).join('')}<button class="btn-sec" onclick="guardarDescuentosCliente('${esc(c.id)}')">Guardar descuentos</button></div>` : '<p class="nota">Asigná productos habituales para configurar descuentos.</p>';
+    return `<div class="cli${abiertoCli === String(c.id) ? ' abierto' : ''}"><button class="cli-h" onclick="abrirCliente('${esc(c.id)}')"><span class="cli-av">${esc(ini)}</span><span><b>${esc(c.nombre)}</b><small>${ultimo ? 'Último pedido: ' + formatoFecha(ultimo) : 'Sin pedidos registrados'}</small></span><span class="cli-ch">▾</span></button><div class="cli-d"><p><b>Productos habituales:</b> ${nombresHab || 'sin definir'}</p><p><b>Último pedido:</b> ${ultimo ? formatoFecha(ultimo) : 'todavía no tiene pedidos'}</p><p><b>Compra seguido:</b> ${top.length ? top.map(([n, q]) => esc(n) + ' (x' + q + ')').join(', ') : 'todavía no tiene compras registradas'}</p>${editorDescuentos}<button class="btn-accion" onclick="ordenParaCliente('${esc(c.id)}')">Nueva orden</button> <button class="btn-sec" onclick="eliminarCliente('${esc(c.id)}')">Eliminar cliente</button></div></div>`;
   }).join('') || '<div class="vacio" style="grid-column:1/-1">Todavía no cargaste clientes. Tocá el + para agregar el primero.</div>';
 }
+window.guardarDescuentosCliente = async function(id) {
+  const c = clientes.find(x => String(x.id) === String(id));
+  if (!c) return;
+  const ids = Array.isArray(c.productosHabituales) ? c.productosHabituales.map(String) : (c.productoId != null ? [String(c.productoId)] : []);
+  const descuentos = {};
+  for (const pid of ids) {
+    const el = $('descCli-' + id + '-' + pid);
+    const valor = el && el.value !== '' ? Number(el.value) : 0;
+    if (!Number.isFinite(valor) || valor < 0 || valor > 100) return alert('Cada descuento debe estar entre 0 y 100%.');
+    if (valor > 0) descuentos[pid] = valor;
+  }
+  const { error } = await supabase.from('clientes').update({ descuentosHabituales: descuentos }).eq('id', id);
+  if (error) return alert('No se pudieron guardar los descuentos: ' + error.message);
+  await cargarDatosAdmin();
+  abiertoCli = String(id);
+  renderClientes();
+  alert('Descuentos guardados. Se aplicarán automáticamente en las próximas ventas de este cliente.');
+};
+
 window.eliminarCliente = async function(id) {
   const c = clientes.find(x => String(x.id) === String(id));
   if (!c) return;
@@ -1286,8 +1309,38 @@ function calcularFinanzasMes() {
   const agrupar = k => { const o = {}; delMes.forEach(v => { o[v[k]] = (o[v[k]] || 0) + numero(v.totalVenta); }); return Object.entries(o); };
   donut($('donutProductos'), agrupar('producto'), 'Sin ventas en el período seleccionado.');
   donut($('donutClientes'), agrupar('cliente'), 'Sin ventas en el período seleccionado.');
+  actualizarSelectResumenClientes();
   renderVentasLista(delMes);
 }
+function renderResumenCliente() {
+  const sel = $('resClienteElegido');
+  if (!sel) return;
+  const elegido = sel.value;
+  const mesElegido = $('resMes') ? $('resMes').value : 'actual';
+  const mes = mesElegido === 'actual' ? new Date().toISOString().slice(0, 7) : mesElegido;
+  const base = mesElegido === 'todos' ? ventas : ventas.filter(v => (v.fecha || '').startsWith(mes));
+  const lista = elegido ? base.filter(v => v.cliente === elegido) : [];
+  const suma = k => lista.reduce((a, v) => a + numero(v[k]), 0);
+  const v = suma('totalVenta'), c = suma('totalCosto'), g = v - c;
+  $('resCliVentas').textContent = dinero(v);
+  $('resCliCostos').textContent = dinero(c);
+  $('resCliGanancia').textContent = dinero(g);
+  $('resCliRentabilidad').textContent = (c > 0 ? g / c * 100 : 0).toFixed(1) + '%';
+  const porProducto = {};
+  lista.forEach(x => { porProducto[x.producto] = (porProducto[x.producto] || 0) + numero(x.totalVenta); });
+  donut($('donutClienteDetalle'), Object.entries(porProducto), elegido ? 'Este cliente no tiene compras en el período seleccionado.' : 'Elegí un cliente para ver sus compras y rentabilidad.');
+}
+
+function actualizarSelectResumenClientes() {
+  const sel = $('resClienteElegido');
+  if (!sel) return;
+  const anterior = sel.value;
+  const nombres = [...new Set([...clientes.map(c => c.nombre), ...ventas.map(v => v.cliente)].filter(n => n && n !== 'General'))].sort((a,b) => a.localeCompare(b, 'es'));
+  sel.innerHTML = '<option value="">Elegí un cliente</option>' + nombres.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  if (nombres.includes(anterior)) sel.value = anterior;
+  renderResumenCliente();
+}
+
 function renderVentasLista(base = null) {
   const q = ($('resBuscar').value || '').trim().toLowerCase();
   const elegido = $('resMes') ? $('resMes').value : 'actual';
