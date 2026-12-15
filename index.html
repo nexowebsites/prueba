@@ -286,6 +286,9 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
   #remitoModal{position:absolute;inset:0;background:#fff}
   .no-print{display:none!important}
 }
+
+.remito-caja{max-width:900px;background:#fff;padding:24px}.remito-hoja{font-family:Arial,sans-serif;color:#111;background:#fff;padding:22px;max-width:820px;margin:auto;border:1px solid #ddd}.remito-marca{text-align:center;font-weight:800;font-size:24px;letter-spacing:1px}.remito-submarca{text-align:center;font-size:12px;margin:8px 0 20px}.remito-meta{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #222;padding:8px 0;font-size:13px}.remito-datos{margin:22px 0 28px;font-size:13px}.remito-datos p{margin:7px 0}.rt{width:100%;border-collapse:collapse;font-size:12px}.rt th,.rt td{border:1px solid #222;padding:7px 6px}.rt th{background:#eee;text-align:center}.rt .rcant{width:85px;text-align:center}.rt .rnum{text-align:right;white-space:nowrap;width:125px}.remito-total{display:flex;justify-content:flex-end;gap:30px;padding:14px 4px;font-size:15px;border-bottom:1px solid #222}.remito-pie{text-align:center;font-size:11px;margin-top:55px;padding-top:10px;border-top:1px solid #aaa}.rn{margin-top:16px;font-size:12px}
+@media print{.remito-hoja{border:0;padding:0;max-width:none}.remito-caja{max-width:none;max-height:none;overflow:visible;padding:0}.rt{page-break-inside:auto}.rt tr{page-break-inside:avoid}}
 </style>
 </head>
 <body>
@@ -509,6 +512,9 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
             <div class="vcard-h">1 — Cliente y lista de precios</div>
             <div class="vcard-b">
               <label for="vCliente">Cliente</label><select id="vCliente" onchange="cambiarClienteVenta()"></select>
+              <div id="vDatosLibre" style="margin-top:10px"><label>Razón social / Nombre</label><input id="vNombreLibre" placeholder="Nombre o razón social"><label>Dirección</label><input id="vDireccionLibre" placeholder="Dirección"><label>Localidad</label><input id="vLocalidadLibre" placeholder="Localidad"><label>CUIT</label><input id="vCuitLibre" placeholder="CUIT (opcional)"></div>
+              <label style="margin-top:12px" for="vModeloRemito">Modelo de remito</label><select id="vModeloRemito"><option>SIN PRECIOS</option><option>PUNTUAL</option><option>CADENAS</option><option>MAYORISTA</option><option>AASS</option></select>
+              <label for="vNumeroRemito" style="margin-top:10px">Número de remito</label><input id="vNumeroRemito" placeholder="Número de remito">
               <label style="margin-top:12px">Lista de precios</label>
               <div class="seg" id="vLista"><button type="button" class="on" data-l="mayorista" onclick="elegirLista('mayorista')">Mayorista</button><button type="button" data-l="especial" onclick="elegirLista('especial')">Especial</button></div>
             </div>
@@ -596,7 +602,10 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
   <div class="caja">
     <h3>Agregar un cliente</h3>
     <p class="nota">Asigná los productos habituales. Después podrás guardar un descuento fijo para cada producto de este cliente.</p>
-    <label for="cNombre">Nombre</label><input type="text" id="cNombre" placeholder="Ej. Miguel">
+    <label for="cNombre">Razón social / Nombre</label><input type="text" id="cNombre" placeholder="Ej. Miguel">
+    <label for="cDireccion">Dirección</label><input id="cDireccion" placeholder="Dirección del cliente">
+    <label for="cLocalidad">Localidad</label><input id="cLocalidad" placeholder="Localidad">
+    <label for="cCuit">CUIT</label><input id="cCuit" placeholder="CUIT (opcional)">
     <label for="cProductoFavorito">Productos habituales (podés elegir varios)</label><select id="cProductoFavorito" multiple size="6" style="min-height:130px"></select>
     <p class="nota">Para elegir varios, mantené presionada la tecla Ctrl mientras hacés clic.</p>
     <div style="display:flex;gap:10px"><button class="btn-accion" style="flex:1" onclick="guardarCliente()">Guardar cliente</button><button class="btn-sec" onclick="cerrarClienteModal()">Cancelar</button></div>
@@ -1018,9 +1027,10 @@ window.guardarCliente = async function() {
   const productosHabituales = Array.from($('cProductoFavorito').selectedOptions).map(o => String(o.value));
   const productoId = productosHabituales[0] || null; // compatibilidad con registros anteriores
   if (!nombre) return alert('Ingresá el nombre del cliente.');
-  const { error } = await supabase.from('clientes').insert([{ nombre, productoId, productosHabituales, descuentosHabituales: {} }]);
+  const direccion = $('cDireccion').value.trim(), localidad = $('cLocalidad').value.trim(), cuit = $('cCuit').value.trim();
+  const { error } = await supabase.from('clientes').insert([{ nombre, direccion, localidad, cuit, productoId, productosHabituales, descuentosHabituales: {} }]);
   if (error) return alert('No se pudo guardar: ' + error.message);
-  $('cNombre').value = '';
+  $('cNombre').value = ''; $('cDireccion').value = ''; $('cLocalidad').value = ''; $('cCuit').value = '';
   cerrarClienteModal();
   cargarDatosAdmin();
 }
@@ -1056,7 +1066,7 @@ window.elegirLista = function(l) {
   document.querySelectorAll('#vLista button').forEach(b => b.classList.toggle('on', b.dataset.l === l));
   renderVenta();
 };
-window.cambiarClienteVenta = () => { orden.desc = {}; renderVenta(); };
+window.cambiarClienteVenta = () => { orden.desc = {}; const cli = clienteVenta(); $('vDatosLibre').style.display = cli ? 'none' : 'block'; if (cli) { $('vNombreLibre').value = ''; $('vDireccionLibre').value = ''; $('vLocalidadLibre').value = ''; $('vCuitLibre').value = ''; } renderVenta(); };
 function renderVenta() {
   const q = ($('vBuscar').value || '').trim().toLowerCase();
   const lista = inventario.filter(p => p.nombre.toLowerCase().includes(q));
@@ -1107,34 +1117,26 @@ window.actualizarTotales = actualizarTotales;
 window.procesarVenta = async function() {
   const t = totalesVenta();
   if (!t.unidades) return alert('Elegí al menos un producto y la cantidad.');
-  for (const l of t.ls) {
-    const fresco = inventario.find(p => p.id == l.p.id);
-    if (!fresco || fresco.stock < l.cant) return alert('No hay stock suficiente de ' + l.p.nombre + '.');
-  }
-  const cli = clienteVenta(), cliente = cli ? cli.nombre : 'General';
-  const hoy = new Date().toISOString().slice(0, 10), f = 1 - t.dg / 100, r2 = x => Math.round(x * 100) / 100;
+  for (const l of t.ls) { const fresco = inventario.find(p => p.id == l.p.id); if (!fresco || fresco.stock < l.cant) return alert('No hay stock suficiente de ' + l.p.nombre + '.'); }
+  const cli = clienteVenta();
+  const datosCliente = cli ? { nombre: cli.nombre, direccion: cli.direccion || '', localidad: cli.localidad || '', cuit: cli.cuit || '' } : { nombre: $('vNombreLibre').value.trim(), direccion: $('vDireccionLibre').value.trim(), localidad: $('vLocalidadLibre').value.trim(), cuit: $('vCuitLibre').value.trim() };
+  if (!datosCliente.nombre) return alert('Completá la razón social o el nombre del cliente.');
+  const cliente = datosCliente.nombre, hoy = new Date().toISOString().slice(0, 10), f = 1 - t.dg / 100, r2 = x => Math.round(x * 100) / 100;
   const filas = t.ls.map(l => ({ fecha: hoy, cliente, producto: l.p.nombre, cantidad: l.cant, totalVenta: r2(l.neto * f), totalCosto: r2(l.cant * (l.p.costo || 0)) }));
   $('vBtnConfirmar').disabled = true;
   const { error } = await supabase.from('ventas').insert(filas);
   if (error) { $('vBtnConfirmar').disabled = false; return alert('No se pudo registrar la venta: ' + error.message); }
-  for (const l of t.ls) {
-    const { error: e2 } = await supabase.from('productos').update({ stock: l.p.stock - l.cant }).eq('id', l.p.id);
-    if (e2) alert('La venta se registró, pero no se pudo descontar el stock de ' + l.p.nombre + ': ' + e2.message);
-  }
-  mostrarRemito(t, cliente, hoy);
-  orden.cant = {}; orden.desc = {}; $('vDescGral').value = ''; $('vNotas').value = '';
+  for (const l of t.ls) { const { error: e2 } = await supabase.from('productos').update({ stock: l.p.stock - l.cant }).eq('id', l.p.id); if (e2) alert('La venta se registró, pero no se pudo descontar el stock de ' + l.p.nombre + ': ' + e2.message); }
+  mostrarRemito(t, datosCliente, hoy, $('vModeloRemito').value, $('vNumeroRemito').value.trim());
+  orden.cant = {}; orden.desc = {}; $('vDescGral').value = ''; $('vNotas').value = ''; $('vBtnConfirmar').disabled = true;
   await cargarDatosAdmin();
 };
 
-function mostrarRemito(t, cliente, fecha) {
-  const filas = t.ls.map(l => `<tr><td>${esc(l.p.nombre)}</td><td>${l.cant}</td><td>${dinero(l.pu)}</td><td>${l.d ? l.d + '%' : '-'}</td><td>${dinero(l.neto)}</td></tr>`).join('');
+function mostrarRemito(t, cli, fecha, modelo, numeroRemito) {
+  const sinPrecios = modelo === 'SIN PRECIOS';
+  const filas = t.ls.map(l => `<tr><td class="rcant">${l.cant}</td><td>${esc(l.p.nombre)}</td>${sinPrecios ? '' : `<td class="rnum">${dinero(l.pu * (1 - (l.d || 0) / 100))}</td><td class="rnum">${dinero(l.neto)}</td>`}</tr>`).join('');
   const notas = $('vNotas').value.trim();
-  $('remitoCuerpo').innerHTML = `<div class="remito-head"><h3>REMITO DE ENTREGA</h3><p>Fecha: ${formatoFecha(fecha)}</p></div>
-    <p><strong>Cliente:</strong> ${esc(cliente)}</p>
-    <p><strong>Lista de precios:</strong> ${orden.lista === 'especial' ? 'Especial' : 'Mayorista'}</p>
-    <table class="rt"><thead><tr><th>Producto</th><th>Cant.</th><th>Precio</th><th>Desc.</th><th>Subtotal</th></tr></thead><tbody>${filas}</tbody></table>
-    <div class="rtot"><div><span>Subtotal</span><b>${dinero(t.sub)}</b></div>${t.dg ? `<div><span>Descuento general (${t.dg}%)</span><b>−${dinero(t.descGral)}</b></div>` : ''}<div class="g"><span>TOTAL</span><b>${dinero(t.total)}</b></div></div>
-    ${notas ? `<p class="rn"><strong>Notas:</strong> ${esc(notas)}</p>` : ''}`;
+  $('remitoCuerpo').innerHTML = `<div class="remito-hoja"><div class="remito-marca">EXCELENCIA ANIMAL</div><div class="remito-submarca">DTS DE SANITARIOS PARA GATOS Y ALIMENTOS PARA MASCOTA</div><div class="remito-meta"><b>REMITO ${esc(modelo)}</b><span>N°: ${esc(numeroRemito || '—')}</span><span>FECHA: ${formatoFecha(fecha)}</span></div><div class="remito-datos"><p><b>RAZÓN SOCIAL:</b> ${esc(cli.nombre)}</p><p><b>DIRECCIÓN:</b> ${esc(cli.direccion || '—')}</p><p><b>LOCALIDAD:</b> ${esc(cli.localidad || '—')}</p><p><b>CUIT:</b> ${esc(cli.cuit || '—')}</p></div><table class="rt"><thead><tr><th>CANT. UNI.</th><th>DESCRIPCIÓN</th>${sinPrecios ? '' : '<th>PRECIO UNITARIO</th><th>PRECIO TOTAL</th>'}</tr></thead><tbody>${filas}</tbody></table>${sinPrecios ? '' : `<div class="remito-total"><span>TOTAL</span><b>${dinero(t.total)}</b></div>`}${notas ? `<p class="rn"><b>OBSERVACIONES:</b> ${esc(notas)}</p>` : ''}<div class="remito-pie">TOBIAS NEHUEN PAZ · 11 5808-3666</div></div>`;
   $('remitoModal').style.display = 'flex';
 }
 window.cerrarRemito = () => { $('remitoModal').style.display = 'none'; }
