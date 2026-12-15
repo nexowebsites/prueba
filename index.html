@@ -304,7 +304,6 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
     <div class="acceso">
       <button class="btn-cart" id="btnCarrito" onclick="abrirCarrito()">Carrito (<span id="cantCarrito">0</span>)</button>
       <a class="btn-panel" id="btnPanel" href="#panelAdmin" onclick="mostrarVista('panel')">Ir al panel</a>
-      <button class="btn-admin-demo" id="btnDemoAdmin" onclick="entrarAdminDemo()">Entrar como administrador</button>
       <button class="btn-login" id="btnAuth" onclick="manejarAuth()">Iniciar sesión</button>
     </div>
   </div>
@@ -324,13 +323,6 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
   </div>
 </aside>
 <div class="banner-pago" id="bannerPago"></div>
-<div class="demo-bar" id="demoBar">
-  <span><b>Modo demo:</b> todo funciona con datos de ejemplo guardados solo en tu navegador.</span>
-  <button onclick="demoAdmin()">Entrar como administrador</button>
-  <button onclick="demoCliente()">Entrar como cliente</button>
-  <button class="sec" onclick="demoReiniciar()">Reiniciar demo</button>
-</div>
-
 <!-- ===== PRESENTACIÓN ===== -->
 <section class="hero" id="inicio">
   <div class="hero-in">
@@ -809,8 +801,6 @@ const dinero = n => '$' + (Math.round((Number(n) || 0) * 100) / 100).toLocaleStr
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 let sesionActiva = false, esAdmin = false, usuarioId = null, pedidos = [];
-// Acceso abierto solo para este prototipo: se mantiene aparte del inicio de sesión real.
-let accesoAdminDemo = sessionStorage.getItem('accesoAdminDemo') === '1';
 let catalogo = [];
 let inventario = [], clientes = [], ventas = [];
 
@@ -890,8 +880,8 @@ async function verificarSesion() {
   }
   sesionActiva = !!session;
   usuarioId = session ? session.user.id : null;
-  esAdmin = accesoAdminDemo;
-  if (sesionActiva && !esAdmin) {
+  esAdmin = false;
+  if (sesionActiva) {
     const { data: adm, error: eAdm } = await supabase.rpc('es_admin');
     esAdmin = adm === true;
     if (eAdm) aviso('#fde8e6', 'No se pudo verificar el acceso de administrador. Ejecutá schema.sql en el SQL Editor de Supabase.');
@@ -1463,30 +1453,6 @@ window.pagoDemoOk = function() {
   $('mailDemoCuerpo').innerHTML = `<p style="margin:0 0 8px;color:var(--gris)"><b>Para:</b> ${esc(ped.email)}<br><b>Asunto:</b> Confirmación de tu compra - ${esc(NOMBRE_NEGOCIO)}</p><hr style="border:0;border-top:1px solid var(--borde)"><p style="font-weight:700;font-size:17px">¡Gracias por tu compra, ${esc(ped.nombre)}!</p><p>Recibimos tu pago. Pedido Nº <b>${esc(ped.id.slice(0, 8).toUpperCase())}</b>.</p>${filas}<p><b>Total: ${dinero(ped.total)}</b></p><p>Entrega / retiro: ${esc(ped.direccion)}</p>`;
   $('mailDemoModal').style.display = 'flex';
 }
-window.entrarAdminDemo = async function() {
-  accesoAdminDemo = true;
-  sessionStorage.setItem('accesoAdminDemo', '1');
-  await verificarSesion();
-  mostrarVista('panel');
-  $('panelAdmin').scrollIntoView({ behavior: 'smooth', block: 'start' });
-};
-
-window.demoAdmin = async function() {
-  await supabase.auth.signInWithPassword({ email: 'admin@demo.com', password: 'demo1234' });
-  await verificarSesion();
-  mostrarVista('panel');
-}
-window.demoCliente = async function() {
-  await supabase.auth.signInWithPassword({ email: 'cliente@demo.com', password: 'demo1234' });
-  await verificarSesion();
-  $('catalogo').scrollIntoView({ behavior: 'smooth' });
-}
-window.demoReiniciar = function() {
-  if (!confirm('¿Reiniciar la demo con los datos de ejemplo?')) return;
-  ['demoDB', 'demoDB2', 'demoSesion', 'carritoDemo'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
-  location.reload();
-}
-if (MODO_DEMO) { $('demoBar').style.display = 'flex'; $('demoHint').style.display = 'block'; }
 if (falloConexion) aviso('#fff6dc', 'No pudimos conectar con el servidor: se muestra la demo con datos de ejemplo.');
 
 /* ---------- MOVIMIENTO: aparición suave al deslizar + barra de progreso ---------- */
