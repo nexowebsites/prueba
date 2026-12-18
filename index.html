@@ -514,7 +514,7 @@ header{background:rgba(15,44,40,.82);backdrop-filter:blur(12px);-webkit-backdrop
               <label for="vCliente">Cliente</label><select id="vCliente" onchange="cambiarClienteVenta()"></select>
               <div id="vDatosLibre" style="margin-top:10px"><label>Razón social / Nombre</label><input id="vNombreLibre" placeholder="Nombre o razón social"><label>Dirección</label><input id="vDireccionLibre" placeholder="Dirección"><label>Localidad</label><input id="vLocalidadLibre" placeholder="Localidad"><label>CUIT</label><input id="vCuitLibre" placeholder="CUIT (opcional)"></div>
               <label style="margin-top:12px" for="vModeloRemito">Modelo de remito</label><select id="vModeloRemito"><option>SIN PRECIOS</option><option>PUNTUAL</option><option>CADENAS</option><option>MAYORISTA</option><option>AASS</option></select>
-              <label for="vNumeroRemito" style="margin-top:10px">Número de remito</label><input id="vNumeroRemito" placeholder="Número de remito">
+              <p class="ayuda" style="margin:10px 0 0">El número de remito se asigna automáticamente al confirmar la venta.</p>
               <label style="margin-top:12px">Lista de precios</label>
               <div class="seg" id="vLista"><button type="button" class="on" data-l="mayorista" onclick="elegirLista('mayorista')">Mayorista</button><button type="button" data-l="especial" onclick="elegirLista('especial')">Especial</button></div>
             </div>
@@ -1139,12 +1139,17 @@ window.procesarVenta = async function() {
   const datosCliente = cli ? { nombre: cli.nombre, direccion: cli.direccion || '', localidad: cli.localidad || '', cuit: cli.cuit || '' } : { nombre: $('vNombreLibre').value.trim(), direccion: $('vDireccionLibre').value.trim(), localidad: $('vLocalidadLibre').value.trim(), cuit: $('vCuitLibre').value.trim() };
   if (!datosCliente.nombre) return alert('Completá la razón social o el nombre del cliente.');
   const cliente = datosCliente.nombre, hoy = new Date().toISOString().slice(0, 10), f = 1 - t.dg / 100, r2 = x => Math.round(x * 100) / 100;
-  const filas = t.ls.map(l => ({ fecha: hoy, cliente, producto: l.p.nombre, cantidad: l.cant, totalVenta: r2(l.neto * f), totalCosto: r2(l.cant * (l.p.costo || 0)) }));
   $('vBtnConfirmar').disabled = true;
+  const { data: numeroRemito, error: errorNumero } = await supabase.rpc('siguiente_numero_remito');
+  if (errorNumero || numeroRemito === null || numeroRemito === undefined) {
+    $('vBtnConfirmar').disabled = false;
+    return alert('No se pudo obtener el número de remito: ' + (errorNumero?.message || 'Respuesta inválida de Supabase.'));
+  }
+  const filas = t.ls.map(l => ({ fecha: hoy, cliente, producto: l.p.nombre, cantidad: l.cant, totalVenta: r2(l.neto * f), totalCosto: r2(l.cant * (l.p.costo || 0)), numero_remito: numeroRemito }));
   const { error } = await supabase.from('ventas').insert(filas);
   if (error) { $('vBtnConfirmar').disabled = false; return alert('No se pudo registrar la venta: ' + error.message); }
   for (const l of t.ls) { const { error: e2 } = await supabase.from('productos').update({ stock: l.p.stock - l.cant }).eq('id', l.p.id); if (e2) alert('La venta se registró, pero no se pudo descontar el stock de ' + l.p.nombre + ': ' + e2.message); }
-  mostrarRemito(t, datosCliente, hoy, $('vModeloRemito').value, $('vNumeroRemito').value.trim());
+  mostrarRemito(t, datosCliente, hoy, $('vModeloRemito').value, String(numeroRemito).padStart(3, '0'));
   orden.cant = {}; orden.desc = {}; $('vDescGral').value = ''; $('vNotas').value = ''; $('vBtnConfirmar').disabled = true;
   await cargarDatosAdmin();
 };
